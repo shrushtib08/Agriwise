@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # ----------------------------------------------------------------
+  # Frontend: lint + production build
+  # ----------------------------------------------------------------
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  # ----------------------------------------------------------------
+  # Backend: test suite
+  # ----------------------------------------------------------------
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      # Exclude tensorflow from CI to keep install fast and avoid GPU requirement.
+      # All tests that touch the disease model use the model_not_ready path or monkeypatching.
+      - name: Install dependencies (without tensorflow)
+        run: |
+          pip install \
+            fastapi "uvicorn[standard]" sqlalchemy "pydantic>=2.9" pydantic-settings \
+            python-dotenv "python-jose[cryptography]" python-multipart email-validator \
+            pandas numpy scikit-learn opencv-python Pillow reportlab \
+            pytest httpx alembic
+      - name: Run tests
+        run: python -m pytest tests -q
+
+  # ----------------------------------------------------------------
+  # ML artifact readiness check
+  # (Validates that model metadata is consistent without loading GPU)
+  # ----------------------------------------------------------------
+  ml-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate model metadata
+        run: |
+          python - <<'EOF'
+          import json, sys
+          from pathlib import Path
+
+          root = Path("backend/models")
+          issues = []
+
+          # class_names.json must be a non-empty list of strings
+          cn = root / "class_names.json"
+          if cn.exists():
+              names = json.loads(cn.read_text())
+              if not isinstance(names, list) or not names:
+                  issues.append("class_names.json is empty or not a list")
+              elif not all(isinstance(n, str) for n in names):
+                  issues.append("class_names.json contains non-string entries")
+              else:
+                  print(f"class_names.json OK: {len(names)} classes")
+          else:
+              print("class_names.json absent — disease model not trained yet (expected in CI)")
+
+          # disease_model_metadata.json structure check
+          meta = root / "disease_model_metadata.json"
+          if meta.exists():
+              data = json.loads(meta.read_text())
+              # An absent or empty "preprocessing" key means the legacy rescale_0_1 mode
+              # (the API defaults to that value at inference time).
+              pp = data.get("preprocessing") or "rescale_0_1"
+              allowed_preprocessing = {"mobilenet_v2", "rescale_0_1"}
+              if pp not in allowed_preprocessing:
+                  issues.append(f"disease_model_metadata.json has unknown preprocessing: {pp!r}")
+              else:
+                  print(f"disease_model_metadata.json OK: preprocessing={pp}")
+          else:
+              print("disease_model_metadata.json absent — disease model not trained yet (expected in CI)")
+
+          # crop_recommendation.joblib present check (no load — avoids sklearn compat issues)
+          cr = root / "crop_recommendation.joblib"
+          if cr.exists():
+              print(f"crop_recommendation.joblib present ({cr.stat().st_size} bytes)")
+          else:
+              print("crop_recommendation.joblib absent — will use rule-based fallback")
+
+          if issues:
+              for issue in issues:
+                  print(f"ERROR: {issue}", file=sys.stderr)
+              sys.exit(1)
+          EOF

@@ -1,0 +1,333 @@
+
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AgriWise — Complete Completion Guide</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,"Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.65;background:#fff;color:#1f2328;max-width:800px;margin:0 auto;padding:32px 24px 48px}
+  h1{font-size:22px;font-weight:700;margin-bottom:4px;color:#1f2328}
+  .subtitle{color:#57606a;font-size:13px;margin-bottom:32px;border-bottom:1px solid #e5e7eb;padding-bottom:16px}
+  h2{font-size:15px;font-weight:700;margin:28px 0 10px;color:#1f2328;display:flex;align-items:center;gap:8px}
+  h3{font-size:13px;font-weight:700;margin:16px 0 6px;color:#1f2328}
+  p{margin-bottom:8px;color:#1f2328}
+  ul,ol{padding-left:20px;margin-bottom:10px}
+  li{margin-bottom:4px;line-height:1.6}
+  code{font-family:"Cascadia Code","Consolas","Fira Mono",monospace;font-size:12px;background:#f7f8fa;border:1px solid #e5e7eb;border-radius:4px;padding:1px 5px}
+  pre{background:#f7f8fa;border:1px solid #e5e7eb;border-radius:6px;padding:12px 14px;font-size:12px;font-family:"Cascadia Code","Consolas",monospace;overflow-x:auto;margin:8px 0 12px;line-height:1.6}
+  .badge{display:inline-flex;align-items:center;border-radius:12px;padding:2px 9px;font-size:11px;font-weight:700;line-height:1.6;white-space:nowrap}
+  .badge-required{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
+  .badge-optional{background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd}
+  .badge-watsonx{background:#f5f0ff;color:#6d28d9;border:1px solid #ddd6fe}
+  .badge-done{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0}
+  .step{background:#f7f8fa;border:1px solid #e5e7eb;border-radius:8px;padding:14px 16px;margin-bottom:12px;position:relative}
+  .step-num{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#3b82d4;color:#fff;font-size:11px;font-weight:700;flex-shrink:0;margin-right:8px}
+  .step-title{font-weight:700;font-size:13px;display:flex;align-items:center;margin-bottom:6px}
+  .step-body{color:#1f2328;font-size:13px}
+  .env-row{display:grid;grid-template-columns:1fr 1fr 2fr;gap:8px;padding:5px 0;border-bottom:1px solid #f0f0f0;font-size:12.5px}
+  .env-row:last-child{border-bottom:none}
+  .env-header{font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#57606a;padding:4px 0}
+  .env-row code{background:none;border:none;padding:0;font-size:12px}
+  .table-wrap{border:1px solid #e5e7eb;border-radius:6px;overflow:hidden;margin:10px 0 14px}
+  .warn{background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:10px 13px;font-size:13px;margin:10px 0}
+  .info{background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;padding:10px 13px;font-size:13px;margin:10px 0}
+  .section-divider{height:1px;background:#e5e7eb;margin:30px 0 24px}
+  .phase-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#57606a;margin-bottom:12px}
+  footer{margin-top:48px;padding-top:16px;border-top:1px solid #e5e7eb;text-align:center;font-size:12px;color:#57606a}
+</style>
+</head>
+<body>
+
+<h1>AgriWise — Complete Completion Guide</h1>
+<p class="subtitle">What to do, in what order, with IBM watsonx.ai and other recommended tools — step by step.</p>
+
+
+<p class="phase-label">Phase 1 — Get the backend running locally (30 minutes)</p>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">1</span>Create and activate the virtual environment <span class="badge badge-done" style="margin-left:auto">Already done in project</span></div>
+  <div class="step-body">
+    <pre>python -m venv .venv
+.\.venv\Scripts\Activate.ps1</pre>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">2</span>Install backend dependencies</div>
+  <div class="step-body">
+    <pre>cd backend
+python -m pip install -r requirements.txt</pre>
+    <p>This installs FastAPI, TensorFlow, scikit-learn, ReportLab, SQLAlchemy, and all other packages.</p>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">3</span>Create <code>backend/.env</code> and set secrets <span class="badge badge-required">Required</span></div>
+  <div class="step-body">
+    <pre>Copy-Item backend\.env.example backend\.env</pre>
+    <p>Then open <code>backend/.env</code> and set at minimum:</p>
+    <pre>AGRIWISE_JWT_SECRET=&lt;run: python -c "import secrets; print(secrets.token_hex(32))"&gt;</pre>
+    <p>The app will start without the LLM key — it uses the local fallback assistant. You add the watsonx key in Phase 3.</p>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">4</span>Start the backend</div>
+  <div class="step-body">
+    <pre>python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000</pre>
+    <p>Open <a href="http://127.0.0.1:8000/api/health">http://127.0.0.1:8000/api/health</a> — you should see <code>"status": "ok"</code>.</p>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">5</span>Start the frontend</div>
+  <div class="step-body">
+    <pre>cd frontend
+npm install
+npm run dev</pre>
+    <p>Open <a href="http://localhost:5173">http://localhost:5173</a> — register an account and try every page.</p>
+  </div>
+</div>
+
+<div class="section-divider"></div>
+
+
+<p class="phase-label">Phase 2 — Train the ML models (1–4 hours depending on GPU)</p>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">6</span>Train the crop recommendation model <span class="badge badge-required">Required for real ML</span></div>
+  <div class="step-body">
+    <p>The dataset CSV is already in the project at <code>ml/datasets/Crop_recommendation.csv</code>:</p>
+    <pre>python ml\training\train_crop_model.py --csv ml\datasets\Crop_recommendation.csv</pre>
+    <p>Output: <code>backend/models/crop_recommendation.joblib</code>. Without this, the API uses a rule-based fallback.</p>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">7</span>Train the disease detection model <span class="badge badge-optional">Optional for demo, Required for real use</span></div>
+  <div class="step-body">
+    <p><strong>Quick prototype</strong> (uses existing PlantVillage images already in <code>ml/datasets/disease</code>, no GPU needed, ~10 min):</p>
+    <pre>python ml\training\train_disease_model.py --data ml\datasets\disease --epochs 5 --quick</pre>
+    <p><strong>Full training</strong> (needs PlantVillage + Paddy Doctor datasets, GPU recommended, ~1–4 hours):</p>
+    <pre>python ml\preprocessing\prepare_plantvillage.py
+python ml\preprocessing\prepare_paddy_doctor.py
+python ml\training\train_disease_model.py --data ml\datasets\disease --epochs 15</pre>
+    <p>Output: <code>backend/models/crop_disease_mobilenet.h5</code> + <code>class_names.json</code> + <code>disease_model_metadata.json</code></p>
+    <div class="warn">⚠ The model already exists in <code>backend/models/</code> but was trained with 0–1 rescaling (legacy). Retraining produces the newer MobileNetV2 preprocessing. Both work — the metadata file tells the API which one to use.</div>
+  </div>
+</div>
+
+<div class="section-divider"></div>
+
+
+<p class="phase-label">Phase 3 — Connect IBM watsonx.ai (15 minutes)</p>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">8</span>Get your IBM watsonx.ai credentials <span class="badge badge-watsonx">IBM watsonx</span></div>
+  <div class="step-body">
+    <ol>
+      <li>Go to <strong>cloud.ibm.com</strong> → Catalog → <strong>watsonx.ai</strong> → Create instance (Lite tier is free)</li>
+      <li>In IBM Cloud, go to <strong>Manage → Access (IAM) → API keys</strong> → Create API key → Copy it</li>
+      <li>Open your watsonx.ai project → note your <strong>region</strong> (e.g. <code>us-south</code>, <code>eu-de</code>)</li>
+    </ol>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">9</span>Add watsonx credentials to <code>backend/.env</code> <span class="badge badge-watsonx">IBM watsonx</span></div>
+  <div class="step-body">
+    <pre>AGRIWISE_LLM_BASE_URL=https://us-south.ml.cloud.ibm.com/ml/v1
+AGRIWISE_LLM_API_KEY=&lt;your IAM API key&gt;
+AGRIWISE_LLM_MODEL=ibm/granite-3-8b-instruct</pre>
+    <p>Available models you can use:</p>
+    <div class="table-wrap">
+      <div class="env-row env-header"><span>Model ID</span><span>Best for</span><span>Notes</span></div>
+      <div class="env-row"><span><code>ibm/granite-3-8b-instruct</code></span><span>Main assistant</span><span>Fast, multilingual, instruction-following</span></div>
+      <div class="env-row"><span><code>ibm/granite-3-2b-instruct</code></span><span>Low-latency</span><span>Smaller, good for edge/demo</span></div>
+      <div class="env-row"><span><code>ibm/granite-13b-chat-v2</code></span><span>Detailed answers</span><span>Larger context window</span></div>
+      <div class="env-row"><span><code>meta-llama/llama-3-3-70b-instruct</code></span><span>High-quality</span><span>Best accuracy, slower</span></div>
+    </div>
+    <div class="info">ℹ️ Restart the backend after editing <code>.env</code>. Test by typing in the Assistant page — the response will show <code>"provider": "openai_compatible"</code> instead of <code>"local_knowledge_fallback"</code>.</div>
+  </div>
+</div>
+
+<div class="section-divider"></div>
+
+
+<p class="phase-label">Phase 4 — Add IBM watsonx features beyond chat (Recommended)</p>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">10</span>Add watsonx.ai Embeddings for vector RAG <span class="badge badge-watsonx">IBM watsonx</span></div>
+  <div class="step-body">
+    <p>Right now the assistant uses keyword matching. With embeddings you get semantic search — it understands "my tomato plants have brown patches" = "tomato early blight".</p>
+    <p><strong>How to add it:</strong></p>
+    <ol>
+      <li>Install: <code>pip install ibm-watson-machine-learning chromadb</code></li>
+      <li>In <code>backend/app/services.py</code>, add a function that calls:<br />
+        <code>POST /ml/v1/text/embeddings</code> with model <code>ibm/slate-125m-english-rtrvr</code></li>
+      <li>Store document embeddings in ChromaDB (local file, no server needed)</li>
+      <li>At query time, embed the user's message and retrieve top-3 similar documents</li>
+      <li>Pass retrieved docs as context to Granite just like the current code does</li>
+    </ol>
+    <p>This replaces <code>retrieve_agricultural_context()</code> in <code>services.py</code> with a semantic version.</p>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">11</span>Add IBM Watson NLU for disease symptom extraction <span class="badge badge-watsonx">IBM watsonx</span></div>
+  <div class="step-body">
+    <p>When a user types "my rice leaves have yellow streaks and wilting", Watson NLU can extract entities like crop=rice, symptom=yellow streaks — and pre-fill the disease search.</p>
+    <ol>
+      <li>Catalog → <strong>Natural Language Understanding</strong> → Create (Lite free)</li>
+      <li>Install: <code>pip install ibm-watson</code></li>
+      <li>Add a <code>POST /api/assistant/analyze-text</code> endpoint that calls NLU entities + keywords</li>
+      <li>Use the result to pre-filter the disease knowledge base before passing to Granite</li>
+    </ol>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">12</span>Add IBM Watson Language Translator for regional languages <span class="badge badge-watsonx">IBM watsonx</span></div>
+  <div class="step-body">
+    <p>The current local fallback is English-only. With Language Translator, users in Kannada, Hindi, Telugu etc. get properly translated responses even without the LLM.</p>
+    <ol>
+      <li>Catalog → <strong>Language Translator</strong> → Create (Lite free, 1M chars/month)</li>
+      <li>Install: <code>pip install ibm-watson</code></li>
+      <li>In <code>generate_assistant_answer()</code>, add a translate step: detect input language, translate to English for RAG, get answer, translate back</li>
+      <li>Store <code>AGRIWISE_TRANSLATOR_API_KEY</code> and <code>AGRIWISE_TRANSLATOR_URL</code> in <code>.env</code></li>
+    </ol>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">13</span>Add IBM OpenScale / Watson OpenScale for model governance <span class="badge badge-watsonx">IBM watsonx</span></div>
+  <div class="step-body">
+    <p>For production: track disease model predictions for drift, bias, and fairness. When the model starts predicting poorly (e.g. on a new season's images), you get alerted.</p>
+    <ol>
+      <li>Catalog → <strong>Watson OpenScale</strong> (now "AI Fairness 360" or "OpenPages")</li>
+      <li>Log each prediction to Watson OpenScale: crop, confidence, timestamp, region</li>
+      <li>Set accuracy threshold alerts (e.g. if avg confidence drops below 0.6)</li>
+    </ol>
+  </div>
+</div>
+
+<div class="section-divider"></div>
+
+
+<p class="phase-label">Phase 5 — Other recommended tools (choose what fits)</p>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">14</span>Add a free SMTP service for password reset emails <span class="badge badge-required">Required for real users</span></div>
+  <div class="step-body">
+    <p>Right now the reset token is returned in the API — that is only safe for local dev. For real users:</p>
+    <ol>
+      <li><strong>Brevo (formerly Sendinblue)</strong> — 300 free emails/day, easy setup</li>
+      <li>Or <strong>Mailgun</strong> — 100 free/day on Flex plan</li>
+      <li>Or <strong>Gmail SMTP</strong> with App Password (simplest for demos)</li>
+    </ol>
+    <p>Once you have credentials, add to <code>backend/.env</code>:</p>
+    <pre>AGRIWISE_SMTP_HOST=smtp.brevo.com
+AGRIWISE_SMTP_PORT=587
+AGRIWISE_SMTP_USER=your@email.com
+AGRIWISE_SMTP_PASSWORD=your-brevo-smtp-password
+AGRIWISE_SMTP_FROM=agriwise@yourdomain.com</pre>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">15</span>Add Vitest for frontend unit tests <span class="badge badge-optional">Optional but useful</span></div>
+  <div class="step-body">
+    <pre>cd frontend
+npm install -D vitest @testing-library/react @testing-library/user-event jsdom</pre>
+    <p>Then add to <code>frontend/vite.config.ts</code>: <code>test: { environment: 'jsdom' }</code></p>
+    <p>Write tests for the login form, soil form validation, and notification badge logic.</p>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">16</span>Switch to PostgreSQL for production scale <span class="badge badge-optional">Optional</span></div>
+  <div class="step-body">
+    <ol>
+      <li>Install: <code>pip install psycopg2-binary</code></li>
+      <li>Change <code>backend/app/database.py</code>: replace the SQLite URL with <code>postgresql://user:pass@host/db</code></li>
+      <li>Run <code>alembic upgrade head</code> (Alembic is already installed)</li>
+      <li>For free hosting: <strong>Supabase</strong>, <strong>Neon.tech</strong>, or <strong>Railway</strong></li>
+    </ol>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">17</span>Deploy to IBM Cloud Code Engine or Railway <span class="badge badge-optional">For sharing/demo</span></div>
+  <div class="step-body">
+    <p><strong>IBM Cloud Code Engine</strong> (runs your Docker containers, free tier available):</p>
+    <ol>
+      <li>Push your code to GitHub</li>
+      <li>Catalog → <strong>Code Engine</strong> → Create Project → Deploy from source repo</li>
+      <li>Set all env vars in the Code Engine console (never in source code)</li>
+      <li>Set <code>AGRIWISE_ENV=production</code> and a strong <code>AGRIWISE_JWT_SECRET</code></li>
+      <li>Update <code>AGRIWISE_CORS_ORIGINS</code> to your Code Engine domain</li>
+    </ol>
+    <p><strong>Simpler alternative: Railway.app</strong> — drag the repo in, set env vars, done.</p>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-title"><span class="step-num">18</span>Add Redis for production rate limiting <span class="badge badge-optional">For production</span></div>
+  <div class="step-body">
+    <p>The current login rate limit is in-memory and resets on restart. Redis-backed is persistent:</p>
+    <ol>
+      <li>Install: <code>pip install redis</code> + use <strong>Upstash Redis</strong> (free, no server needed)</li>
+      <li>Replace the <code>LOGIN_ATTEMPTS</code> dict in <code>main.py</code> with Redis <code>INCR</code> + <code>EXPIRE</code></li>
+    </ol>
+  </div>
+</div>
+
+<div class="section-divider"></div>
+
+
+<p class="phase-label">All environment variables — complete reference</p>
+
+<div class="table-wrap" style="margin-bottom:16px">
+  <div class="env-row env-header"><span>Variable</span><span>When needed</span><span>What to put</span></div>
+  <div class="env-row"><code>AGRIWISE_JWT_SECRET</code><span class="badge badge-required">Required</span><span>32+ char random hex: <code>python -c "import secrets;print(secrets.token_hex(32))"</code></span></div>
+  <div class="env-row"><code>AGRIWISE_ENV</code><span>Always</span><span><code>development</code> locally, <code>production</code> when deployed</span></div>
+  <div class="env-row"><code>AGRIWISE_CORS_ORIGINS</code><span>Production</span><span>Your frontend URL, e.g. <code>https://agriwise.example.com</code></span></div>
+  <div class="env-row"><code>AGRIWISE_LLM_BASE_URL</code><span class="badge badge-watsonx">watsonx</span><span><code>https://us-south.ml.cloud.ibm.com/ml/v1</code></span></div>
+  <div class="env-row"><code>AGRIWISE_LLM_API_KEY</code><span class="badge badge-watsonx">watsonx</span><span>Your IBM IAM API key (never commit!)</span></div>
+  <div class="env-row"><code>AGRIWISE_LLM_MODEL</code><span class="badge badge-watsonx">watsonx</span><span><code>ibm/granite-3-8b-instruct</code></span></div>
+  <div class="env-row"><code>AGRIWISE_SMTP_HOST</code><span>Email reset</span><span><code>smtp.brevo.com</code> or <code>smtp.gmail.com</code></span></div>
+  <div class="env-row"><code>AGRIWISE_SMTP_PORT</code><span>Email reset</span><span><code>587</code> (STARTTLS)</span></div>
+  <div class="env-row"><code>AGRIWISE_SMTP_USER</code><span>Email reset</span><span>Your SMTP username / email</span></div>
+  <div class="env-row"><code>AGRIWISE_SMTP_PASSWORD</code><span>Email reset</span><span>SMTP password / app password (never commit!)</span></div>
+  <div class="env-row"><code>AGRIWISE_SMTP_FROM</code><span>Email reset</span><span>Sender address shown in emails</span></div>
+  <div class="env-row"><code>AGRIWISE_PASSWORD_RESET_URL</code><span>Email reset</span><span>Your deployed frontend URL + <code>/forgot-password</code></span></div>
+</div>
+
+<div class="section-divider"></div>
+
+
+<p class="phase-label">What is already done in the codebase</p>
+
+<ul>
+  <li><span class="badge badge-done">Done</span> FastAPI backend with 15+ REST endpoints</li>
+  <li><span class="badge badge-done">Done</span> JWT auth (access + refresh tokens, revocation on logout)</li>
+  <li><span class="badge badge-done">Done</span> Disease detection API (MobileNetV2, model_not_ready fallback)</li>
+  <li><span class="badge badge-done">Done</span> Soil analysis (rule-based with disclaimer)</li>
+  <li><span class="badge badge-done">Done</span> Crop recommendation (Random Forest + rule-based fallback)</li>
+  <li><span class="badge badge-done">Done</span> Weather advisory (Open-Meteo, no API key)</li>
+  <li><span class="badge badge-done">Done</span> AI assistant (OpenAI-compatible API + local lexical-RAG fallback)</li>
+  <li><span class="badge badge-done">Done</span> PDF report download (disease + soil)</li>
+  <li><span class="badge badge-done">Done</span> Notifications (in-app, read state)</li>
+  <li><span class="badge badge-done">Done</span> Password reset with SMTP + dev token fallback</li>
+  <li><span class="badge badge-done">Done</span> Security headers, path-traversal protection, filename sanitization</li>
+  <li><span class="badge badge-done">Done</span> 58 backend tests, all passing</li>
+  <li><span class="badge badge-done">Done</span> CI/CD (lint + build + test + ML artifact check)</li>
+  <li><span class="badge badge-done">Done</span> Docker Compose with health checks</li>
+  <li><span class="badge badge-done">Done</span> IBM watsonx.ai configuration documented in .env.example</li>
+  <li><span class="badge badge-done">Done</span> React frontend (dashboard, detect, soil, crops, weather, assistant, history, reports, profile)</li>
+</ul>
+
+<footer>Made with IBM Bob</footer>
+</body>
+</html>

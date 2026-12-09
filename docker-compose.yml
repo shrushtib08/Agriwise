@@ -1,0 +1,48 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${AGRIWISE_BACKEND_PORT:-8000}:8000"
+    environment:
+      AGRIWISE_DATABASE_URL: ${AGRIWISE_DATABASE_URL:-}
+      AGRIWISE_JWT_SECRET: ${AGRIWISE_JWT_SECRET:-}
+      AGRIWISE_ENV: ${AGRIWISE_ENV:-production}
+      AGRIWISE_CORS_ORIGINS: ${AGRIWISE_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      AGRIWISE_LLM_BASE_URL: ${AGRIWISE_LLM_BASE_URL:-}
+      AGRIWISE_LLM_API_KEY: ${AGRIWISE_LLM_API_KEY:-}
+      AGRIWISE_LLM_MODEL: ${AGRIWISE_LLM_MODEL:-}
+      AGRIWISE_SMTP_HOST: ${AGRIWISE_SMTP_HOST:-}
+      AGRIWISE_SMTP_PORT: ${AGRIWISE_SMTP_PORT:-587}
+      AGRIWISE_SMTP_USER: ${AGRIWISE_SMTP_USER:-}
+      AGRIWISE_SMTP_PASSWORD: ${AGRIWISE_SMTP_PASSWORD:-}
+      AGRIWISE_SMTP_FROM: ${AGRIWISE_SMTP_FROM:-}
+      AGRIWISE_PASSWORD_RESET_URL: ${AGRIWISE_PASSWORD_RESET_URL:-http://localhost:5173/forgot-password}
+    volumes:
+      - ./backend/agriwise.db:/app/backend/agriwise.db
+      - ./backend/backups:/app/backend/backups
+      - ./backend/uploads:/app/backend/uploads
+      - ./backend/reports:/app/backend/reports
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=5)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "${AGRIWISE_FRONTEND_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
