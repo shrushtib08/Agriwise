@@ -14,9 +14,10 @@ from contextlib import asynccontextmanager
 import smtplib
 from email.message import EmailMessage
 
-from fastapi import FastAPI, Depends, UploadFile, File, HTTPException, Query, Request
+from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from dotenv import load_dotenv
@@ -50,6 +51,22 @@ from .services import (
     DISEASE_KNOWLEDGE, analyze_soil, generate_assistant_answer,
     recommend_crops, retrieve_agricultural_context,
 )
+from .domain_services import (
+    DomainDependencyError,
+    DomainValidationError,
+    WeatherServiceError,
+    fetch_open_meteo_weather,
+    resolve_disease_label,
+    run_disease_inference,
+    validate_and_save_image,
+)
+from .agents import (
+    AgenticAssistantResponse,
+    CropInputData,
+    SoilInputData,
+    run_agentic_workflow,
+)
+from .llm import get_llm_config
 from .pdf_reports import create_disease_report, create_soil_report
 
 UPLOAD_DIR = BASE_DIR / "uploads"
@@ -194,15 +211,14 @@ def health():
         json.loads(disease_metadata_path.read_text(encoding="utf-8"))
         if disease_metadata_path.exists() else {}
     )
-    assistant_ready = all(os.getenv(key) for key in (
-        "AGRIWISE_LLM_API_KEY", "AGRIWISE_LLM_BASE_URL", "AGRIWISE_LLM_MODEL",
-    ))
+    llm_cfg = get_llm_config()
     return {
         "status": "ok",
         "disease_model_ready": model_path.exists() and (BASE_DIR / "models" / "class_names.json").exists(),
         "disease_model_mode": disease_metadata.get("training_mode"),
         "crop_model_ready": crop_model_path.exists(),
-        "assistant_provider_ready": assistant_ready,
+        "assistant_provider_ready": llm_cfg.is_configured,
+        "assistant_provider": llm_cfg.provider_name if llm_cfg.is_configured else "local_knowledge_fallback",
         "weather_provider": "Open-Meteo",
     }
 
@@ -437,99 +453,44 @@ def add_notification(db: Session, user_id: int, title: str, message: str, link: 
     db.add(Notification(user_id=user_id, title=title, message=message, link=link))
 
 
-def resolve_disease_label(label: str) -> tuple[str | None, str, dict]:
-    crop_part, separator, disease_part = label.partition("___")
-    crop_aliases = {
-        "pepper bell": "Pepper",
-        "pepper, bell": "Pepper",
-        "pepper": "Pepper",
-        "rice": "Rice",
-        "tomato": "Tomato",
-        "potato": "Potato",
-    }
-    if separator:
-        crop_name = crop_aliases.get(crop_part.lower().replace("_", " "), crop_part.replace("_", " ").strip())
-        normalized_disease = disease_part.replace(" ", "_").replace("-", "_")
-        key = f"{crop_name}_{normalized_disease}"
-        data = next(
-            (value for known_key, value in DISEASE_KNOWLEDGE.items() if known_key.lower() == key.lower()),
-            None,
-        )
-        if data:
-            return crop_name, data["name"], data
-        disease_name = "Healthy" if normalized_disease.lower() == "healthy" else normalized_disease.replace("_", " ")
-        return crop_name, disease_name, {}
-    for known_label, data in DISEASE_KNOWLEDGE.items():
-        if label.lower() == known_label.lower():
-            return data["crop"], data["name"], data
-    return None, label.replace("_", " ").replace("-", " "), {}
-
-
 @app.post("/api/disease/predict")
 async def predict_disease(
     image: UploadFile = File(...),
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if image.content_type not in ("image/jpeg", "image/png", "image/webp"):
-        raise HTTPException(status_code=400, detail="Upload a JPEG, PNG or WebP image")
     content = await image.read()
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Image must be smaller than 10 MB")
-    import cv2
-    import numpy as np
-    arr = np.frombuffer(content, dtype=np.uint8)
-    decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    if decoded is None:
-        raise HTTPException(status_code=400, detail="Invalid image file")
-    decoded = cv2.resize(decoded, (224, 224))
-    # Strip any directory component from the client-supplied filename to prevent
-    # the saved path from escaping UPLOAD_DIR.
-    safe_name = Path(image.filename or "leaf.jpg").name or "leaf.jpg"
-    filename = f"{user.id}_{int(datetime.utcnow().timestamp())}_{safe_name}"
-    path = UPLOAD_DIR / filename
-    path.write_bytes(content)
-
-    model_path = BASE_DIR / "models" / "crop_disease_mobilenet.h5"
-    classes_path = BASE_DIR / "models" / "class_names.json"
-    if not model_path.exists() or not classes_path.exists():
-        return {
-            "status": "model_not_ready",
-            "message": "A trained crop disease model is not available. Train the model using ml/training/train_disease_model.py before inference.",
-            "image_path": str(path),
-        }
+    try:
+        decoded, path = validate_and_save_image(
+            content,
+            image.content_type,
+            image.filename,
+            user.id,
+            UPLOAD_DIR,
+        )
+    except DomainValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        import tensorflow as tf
-    except ImportError:
-        raise HTTPException(status_code=503, detail="TensorFlow is unavailable. Install backend requirements before inference.")
-    model = tf.keras.models.load_model(model_path)
-    class_names = json.loads(classes_path.read_text(encoding="utf-8"))
-    disease_metadata_path = BASE_DIR / "models" / "disease_model_metadata.json"
-    disease_metadata = (
-        json.loads(disease_metadata_path.read_text(encoding="utf-8"))
-        if disease_metadata_path.exists() else {}
-    )
-    preprocessing = disease_metadata.get("preprocessing", "rescale_0_1")
-    rgb = cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB).astype(np.float32)
-    if preprocessing == "mobilenet_v2":
-        rgb = tf.keras.applications.mobilenet_v2.preprocess_input(rgb)
-    elif preprocessing == "rescale_0_1":
-        rgb /= 255.0
-    else:
-        raise HTTPException(status_code=500, detail="Disease model has an unsupported preprocessing configuration")
-    probabilities = model.predict(np.expand_dims(rgb, axis=0), verbose=0)[0]
-    index = int(np.argmax(probabilities))
-    confidence = float(probabilities[index])
-    label = class_names[index]
-    crop_name, disease_name, knowledge = resolve_disease_label(label)
-    if confidence < 0.60:
-        predicted = "Uncertain / unsupported"
-        crop_name = None
-        uncertain = True
-    else:
-        predicted = disease_name
-        uncertain = False
+        prediction = run_disease_inference(decoded, path, BASE_DIR)
+    except DomainDependencyError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if prediction["status"] == "model_not_ready":
+        return {
+            "status": "model_not_ready",
+            "message": prediction["message"],
+            "image_path": prediction["image_path"],
+        }
+
+    crop_name = prediction["crop"]
+    predicted = prediction["disease"]
+    confidence = prediction["confidence"]
+    uncertain = prediction["uncertain"]
+    knowledge = prediction["knowledge"]
+
     record = DiseasePrediction(
         user_id=user.id, crop_name=crop_name, predicted_disease=predicted,
         confidence=confidence, image_path=str(path), uncertain=uncertain,
@@ -547,10 +508,10 @@ async def predict_disease(
     return {
         "id": record.id, "status": "completed", "crop": crop_name,
         "disease": predicted, "confidence": confidence, "uncertain": uncertain,
-        "model_mode": disease_metadata.get("training_mode", "legacy_or_unrecorded"),
-        "model_warning": disease_metadata.get("warning"),
+        "model_mode": prediction["model_mode"],
+        "model_warning": prediction["model_warning"],
         "knowledge": knowledge,
-        "image_url": f"/api/uploads/{path.name}",
+        "image_url": prediction["image_url"],
     }
 
 
@@ -665,7 +626,24 @@ def assistant_chat(payload: ChatRequest, user=Depends(get_current_user), db: Ses
             "source": "User-authorized latest crop scan",
         })
         context = context[:3]
-    answer_result = generate_assistant_answer(payload.message, payload.language, context, history)
+    tool_executor = {
+        "search_agricultural_knowledge": lambda args: retrieve_agricultural_context(
+            str(args.get("query") or payload.message), limit=3
+        ),
+        "get_latest_crop_scan": lambda _args: (
+            {
+                "crop": latest_prediction.crop_name,
+                "disease": latest_prediction.predicted_disease,
+                "confidence": latest_prediction.confidence,
+                "uncertain": latest_prediction.uncertain,
+            }
+            if latest_prediction
+            else {"message": "No previous crop scan found for this user."}
+        ),
+    }
+    answer_result = generate_assistant_answer(
+        payload.message, payload.language, context, history, tool_executor=tool_executor
+    )
     db.add(ChatMessage(conversation_id=conversation.id, role="assistant", content=answer_result["answer"]))
     db.commit()
     db.refresh(conversation)
@@ -677,6 +655,173 @@ def assistant_chat(payload: ChatRequest, user=Depends(get_current_user), db: Ses
     }
 
 
+@app.post("/api/assistant/agentic", response_model=AgenticAssistantResponse)
+async def assistant_agentic(
+    message: str = Form(...),
+    language: str = Form("en"),
+    conversation_id: int | None = Form(None),
+    location: str | None = Form(None),
+    soil_data: str | None = Form(None),
+    crop_data: str | None = Form(None),
+    use_saved_context: bool = Form(True),
+    image: UploadFile | None = File(None),
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cleaned_message = message.strip()
+    if not cleaned_message or len(cleaned_message) > 3000:
+        raise HTTPException(status_code=422, detail="Message must be between 1 and 3000 characters.")
+
+    parsed_soil: SoilInputData | None = None
+    if soil_data and soil_data.strip():
+        try:
+            raw_soil = json.loads(soil_data)
+            if not isinstance(raw_soil, dict):
+                raise ValueError("soil_data must be a JSON object")
+            parsed_soil = SoilInputData.model_validate(raw_soil)
+        except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid soil_data payload: {exc}") from exc
+
+    parsed_crop: CropInputData | None = None
+    if crop_data and crop_data.strip():
+        try:
+            raw_crop = json.loads(crop_data)
+            if not isinstance(raw_crop, dict):
+                raise ValueError("crop_data must be a JSON object")
+            parsed_crop = CropInputData.model_validate(raw_crop)
+        except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid crop_data payload: {exc}") from exc
+
+    conversation = db.get(ChatConversation, conversation_id) if conversation_id else None
+    if conversation and conversation.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if not conversation:
+        conversation = ChatConversation(user_id=user.id, title="Agentic Farming Assistant")
+        db.add(conversation)
+        db.flush()
+
+    previous_messages = db.scalars(
+        select(ChatMessage)
+        .where(ChatMessage.conversation_id == conversation.id)
+        .order_by(ChatMessage.created_at.desc())
+        .limit(6)
+    ).all()
+    history = [{"role": item.role, "content": item.content} for item in reversed(previous_messages)]
+
+    farmer_profile = db.scalar(select(FarmerProfile).where(FarmerProfile.user_id == user.id))
+    effective_location = (
+        (location or "").strip()
+        or (parsed_soil.location if parsed_soil and parsed_soil.location else "")
+        or (farmer_profile.location if (use_saved_context and farmer_profile and farmer_profile.location) else "")
+    ) or None
+
+    saved_soil_dict: dict | None = None
+    latest_scan_dict: dict | None = None
+    if use_saved_context:
+        latest_soil = db.scalar(
+            select(SoilAnalysis)
+            .where(SoilAnalysis.user_id == user.id)
+            .order_by(SoilAnalysis.created_at.desc())
+            .limit(1)
+        )
+        if latest_soil:
+            saved_soil_dict = {
+                "ph": latest_soil.ph,
+                "nitrogen": latest_soil.nitrogen,
+                "phosphorus": latest_soil.phosphorus,
+                "potassium": latest_soil.potassium,
+                "moisture": latest_soil.moisture,
+                "soil_type": latest_soil.soil_type,
+                "crop": latest_soil.crop,
+                "location": latest_soil.location,
+            }
+        latest_prediction = db.scalar(
+            select(DiseasePrediction)
+            .where(DiseasePrediction.user_id == user.id)
+            .order_by(DiseasePrediction.created_at.desc())
+            .limit(1)
+        )
+        if latest_prediction:
+            latest_scan_dict = {
+                "id": latest_prediction.id,
+                "crop": latest_prediction.crop_name,
+                "disease": latest_prediction.predicted_disease,
+                "confidence": latest_prediction.confidence,
+                "uncertain": latest_prediction.uncertain,
+                "knowledge": json.loads(latest_prediction.recommendations) if latest_prediction.recommendations else {},
+                "image_url": f"/api/uploads/{Path(latest_prediction.image_path).name}",
+            }
+
+    image_bytes: bytes | None = None
+    image_content_type: str | None = None
+    image_filename: str | None = None
+    if image is not None:
+        image_bytes = await image.read()
+        image_content_type = image.content_type
+        image_filename = image.filename
+
+    db.add(ChatMessage(conversation_id=conversation.id, role="user", content=cleaned_message))
+    db.flush()
+
+    response, disease_persistence, weather_result = run_agentic_workflow(
+        query=cleaned_message,
+        language=language,
+        conversation_id=conversation.id,
+        user_id=user.id,
+        base_dir=BASE_DIR,
+        upload_dir=UPLOAD_DIR,
+        history=history,
+        image_bytes=image_bytes,
+        image_content_type=image_content_type,
+        image_filename=image_filename,
+        soil_input=parsed_soil,
+        crop_input=parsed_crop,
+        location=effective_location,
+        saved_soil=saved_soil_dict,
+        latest_scan=latest_scan_dict,
+        use_saved_context=use_saved_context,
+    )
+
+    if disease_persistence is not None:
+        pred_row = DiseasePrediction(
+            user_id=user.id,
+            crop_name=disease_persistence["crop_name"],
+            predicted_disease=disease_persistence["predicted_disease"],
+            confidence=disease_persistence["confidence"],
+            image_path=disease_persistence["image_path"],
+            uncertain=disease_persistence["uncertain"],
+            recommendations=json.dumps(disease_persistence["knowledge"]),
+        )
+        db.add(pred_row)
+        db.flush()
+        if response.disease_result is not None:
+            response.disease_result.prediction_id = pred_row.id
+        add_notification(
+            db,
+            user.id,
+            "Agentic crop scan complete",
+            f"{pred_row.predicted_disease} detected"
+            if pred_row.predicted_disease != "Uncertain / unsupported"
+            else "Crop scan needs review",
+            "/history",
+        )
+
+    if weather_result and weather_result.status == "completed" and weather_result.temperature is not None:
+        db.add(WeatherRecord(
+            user_id=user.id,
+            location=weather_result.location or (effective_location or "Unknown"),
+            temperature=weather_result.temperature,
+            humidity=float(weather_result.humidity or 0.0),
+            rainfall=float(weather_result.rainfall or 0.0),
+            advisory=weather_result.advisory or "",
+            is_sample=False,
+        ))
+
+    db.add(ChatMessage(conversation_id=conversation.id, role="assistant", content=response.answer))
+    db.commit()
+    return response
+
+
 @app.get("/api/assistant/history")
 def assistant_history(user=Depends(get_current_user), db: Session = Depends(get_db)):
     conversations = db.scalars(select(ChatConversation).where(ChatConversation.user_id == user.id).order_by(ChatConversation.created_at.desc())).all()
@@ -685,70 +830,22 @@ def assistant_history(user=Depends(get_current_user), db: Session = Depends(get_
 
 @app.get("/api/weather/advisory")
 def weather_advisory(location: str = Query(..., min_length=2), user=Depends(get_current_user), db: Session = Depends(get_db)):
-    geocoding_url = "https://geocoding-api.open-meteo.com/v1/search?" + urllib.parse.urlencode({
-        "name": location, "count": 1, "language": "en", "format": "json",
-    })
     try:
-        with urllib.request.urlopen(geocoding_url, timeout=12) as response:
-            places = json.loads(response.read().decode("utf-8")).get("results", [])
-        if not places:
-            raise HTTPException(status_code=404, detail=f"Could not find a location matching '{location}'")
-        place = places[0]
-        forecast_url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({
-            "latitude": place["latitude"],
-            "longitude": place["longitude"],
-            "current": "temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
-            "daily": "precipitation_sum",
-            "timezone": "auto",
-            "forecast_days": 1,
-        })
-        with urllib.request.urlopen(forecast_url, timeout=12) as response:
-            forecast = json.loads(response.read().decode("utf-8"))
-    except HTTPException:
-        raise
-    except (urllib.error.URLError, TimeoutError, KeyError, ValueError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=502, detail=f"Live weather service is unavailable: {type(exc).__name__}")
-
-    try:
-        current = forecast["current"]
-        daily = forecast.get("daily", {})
-        temperature = float(current["temperature_2m"])
-        humidity = float(current["relative_humidity_2m"])
-        daily_rainfall = daily.get("precipitation_sum")
-        rainfall = float(daily_rainfall[0] if daily_rainfall else current["precipitation"])
-        weather_code = int(current["weather_code"])
-    except (KeyError, TypeError, ValueError, IndexError) as exc:
-        raise HTTPException(status_code=502, detail="Live weather service returned incomplete or invalid data") from exc
-    conditions = {
-        0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
-        45: "Fog", 48: "Depositing rime fog", 51: "Light drizzle", 53: "Drizzle",
-        55: "Dense drizzle", 61: "Light rain", 63: "Rain", 65: "Heavy rain",
-        71: "Light snow", 73: "Snow", 75: "Heavy snow", 80: "Rain showers",
-        81: "Rain showers", 82: "Heavy rain showers", 95: "Thunderstorm",
-        96: "Thunderstorm with hail", 99: "Thunderstorm with heavy hail",
-    }
-    if rainfall >= 5 or humidity >= 85:
-        advisory = "Wet or humid conditions may increase leaf wetness and disease pressure. Scout crops and avoid unnecessary overhead irrigation."
-    elif temperature >= 35:
-        advisory = "Hot conditions may stress crops. Check root-zone moisture and irrigate according to crop stage and local guidance."
-    else:
-        advisory = "Use current weather together with crop stage and soil moisture when planning field work and irrigation."
-    display_location = ", ".join(filter(None, (place.get("name"), place.get("admin1"), place.get("country"))))
+        weather = fetch_open_meteo_weather(location)
+    except WeatherServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     row = WeatherRecord(
-        user_id=user.id, location=display_location or location,
-        temperature=temperature, humidity=humidity, rainfall=rainfall,
-        advisory=advisory, is_sample=False,
+        user_id=user.id,
+        location=weather["location"],
+        temperature=weather["temperature"],
+        humidity=weather["humidity"],
+        rainfall=weather["rainfall"],
+        advisory=weather["advisory"],
+        is_sample=False,
     )
     db.add(row)
     db.commit()
-    return {
-        "location": display_location or location, "temperature": temperature,
-        "humidity": humidity, "rainfall": rainfall,
-        "wind_speed": current.get("wind_speed_10m"),
-        "condition": conditions.get(weather_code, "Current conditions"),
-        "observed_at": current.get("time"),
-        "advisory": advisory, "source": "open_meteo", "is_sample": False,
-    }
+    return weather
 
 
 @app.get("/api/reports/disease/{prediction_id}")

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, ScanLine, MessageSquareText, FlaskConical, Sprout, CloudSun, History, FileText, UserRound, Settings as SettingsIcon, Menu, X, Leaf, ShieldCheck, UploadCloud, Send, Bell, Eye, EyeOff, Search, LogOut, ChevronDown, Thermometer, Droplets, Wind, AlertTriangle, Tractor } from 'lucide-react'
+import { LayoutDashboard, ScanLine, MessageSquareText, FlaskConical, Sprout, CloudSun, History, FileText, UserRound, Settings as SettingsIcon, Menu, X, Leaf, ShieldCheck, UploadCloud, Bell, Eye, EyeOff, Search, LogOut, ChevronDown, Thermometer, Droplets, Wind, AlertTriangle, Tractor } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import axios from 'axios'
+import { AgenticAssistant } from './components/AgenticAssistant'
 
 const api = axios.create({ baseURL: import.meta.env.VITE_API_BASE_URL || '/api' })
 api.interceptors.request.use((config) => {
@@ -497,35 +498,7 @@ function Detect() {
 }
 
 function Assistant() {
-  const [messages,setMessages]=useState<{role:string;content:string;provider?:string;fallback_reason?:string}[]>([{role:'assistant',content:'Hello! Ask me about crop diseases, soil, irrigation or seasonal farming.'}])
-  const [text,setText]=useState('')
-  const [language,setLanguage]=useState('en')
-  const [busy,setBusy]=useState(false)
-  const [conversationId,setConversationId]=useState<number|null>(null)
-  const [error,setError]=useState('')
-  const send=async(e:FormEvent)=>{
-    e.preventDefault()
-    if(!text.trim())return
-    const content=text.trim()
-    setText('');setError('')
-    setMessages(m=>[...m,{role:'user',content}])
-    setBusy(true)
-    try{
-      const r=await api.post('/assistant/chat',{message:content,language,conversation_id:conversationId})
-      setConversationId(r.data.conversation_id)
-      setMessages(m=>[...m,{role:'assistant',content:r.data.answer,provider:r.data.provider,fallback_reason:r.data.fallback_reason}])
-    }catch(e:any){
-      setError(e.response?.data?.detail||'The assistant service is unavailable. Please try again.')
-    }finally{setBusy(false)}
-  }
-  return <DashboardLayout title="AI Farming Assistant"><div className="grid gap-5 lg:grid-cols-[250px_1fr]">
-    <aside className="rounded-2xl bg-white p-5"><p className="text-xs font-bold text-slate-500">RESPONSE LANGUAGE</p><select value={language} onChange={e=>setLanguage(e.target.value)} className="mt-3 w-full rounded-xl border border-slate-200 px-3 py-3">{languages.map(([v,n])=><option key={v} value={v}>{n}</option>)}</select><p className="mt-5 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-800">OpenAI-compatible responses are used when configured. Otherwise the assistant explicitly uses the local knowledge fallback.</p></aside>
-    <div className="flex h-[620px] flex-col rounded-2xl border border-slate-100 bg-white"><div className="border-b p-5 font-bold">Farming chat</div>
-      <div className="flex-1 space-y-4 overflow-auto p-5">{messages.map((m,i)=><div key={i} className={`flex ${m.role==='user'?'justify-end':'justify-start'}`}><div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 ${m.role==='user'?'bg-forest text-white':'bg-slate-100 text-ink'}`}>{m.content}{m.provider&&<p className="mt-2 border-t border-slate-300/50 pt-2 text-[10px] font-semibold text-slate-500">{m.provider==='openai_compatible'?'OpenAI-compatible provider':'Local knowledge fallback'}{m.fallback_reason?` · ${m.fallback_reason}`:''}</p>}</div></div>)}
-      {busy&&<p className="text-xs text-slate-500">AGRIWISE AI is preparing a response…</p>}{error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}</div>
-      <form onSubmit={send} className="flex gap-3 border-t p-4"><input value={text} onChange={e=>setText(e.target.value)} placeholder="Ask an agriculture question..." className="flex-1 rounded-xl border border-slate-200 px-4 outline-none focus:border-leaf"/><button disabled={busy||!text.trim()} className="rounded-xl bg-forest p-3 text-white disabled:opacity-50"><Send size={19}/></button></form>
-    </div>
-  </div></DashboardLayout>
+  return <DashboardLayout title="AI Farming Assistant"><AgenticAssistant api={api} languages={languages} /></DashboardLayout>
 }
 
 function Soil() {

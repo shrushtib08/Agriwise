@@ -625,8 +625,15 @@ def test_read_other_user_notification_returns_404(client, registered_user):
 # Assistant / AI chat
 # ---------------------------------------------------------------------------
 
-def test_assistant_chat_uses_fallback(client, registered_user):
+def test_assistant_chat_uses_fallback(client, registered_user, monkeypatch):
     """Without LLM env vars, provider must be local_knowledge_fallback."""
+    for key in (
+        "AGRIWISE_LLM_API_KEY",
+        "AGRIWISE_LLM_BASE_URL",
+        "AGRIWISE_LLM_MODEL",
+        "AGRIWISE_LLM_PROJECT_ID",
+    ):
+        monkeypatch.delenv(key, raising=False)
     headers = auth_headers(registered_user["access_token"])
     response = client.post("/api/assistant/chat", headers=headers, json={
         "message": "What causes tomato blight?",

@@ -1,9 +1,15 @@
+from collections.abc import Callable
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import urllib.error
 import urllib.request
+
+from .llm import LLMClientError, LLMConfigurationError, chat_completion, get_llm_config
+
+logger = logging.getLogger("agriwise.services")
 
 
 DISEASE_KNOWLEDGE = {
@@ -291,17 +297,45 @@ def local_assistant_answer(message: str, language: str = "en", context: list[dic
     return answer
 
 
-def generate_assistant_answer(message: str, language: str, context: list[dict], history: list[dict]) -> dict:
-    api_key    = os.getenv("AGRIWISE_LLM_API_KEY", "").strip()
-    base_url   = os.getenv("AGRIWISE_LLM_BASE_URL", "").strip().rstrip("/")
-    model      = os.getenv("AGRIWISE_LLM_MODEL", "").strip()
-    project_id = os.getenv("AGRIWISE_LLM_PROJECT_ID", "").strip()
+AGRIWISE_AGENT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_agricultural_knowledge",
+            "description": "Search the built-in agricultural knowledge base for information relevant to the user's question.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "A concise agricultural search query"}},
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_latest_crop_scan",
+            "description": "Read the signed-in user's most recent crop image scan when they ask about their scan or previous result.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+]
 
-    if not (api_key and base_url and model):
+
+def generate_assistant_answer(
+    message: str,
+    language: str,
+    context: list[dict],
+    history: list[dict],
+    tool_executor: dict[str, Callable[[dict], object]] | None = None,
+) -> dict:
+    cfg = get_llm_config()
+    if not cfg.is_configured:
         return {
             "answer": local_assistant_answer(message, language, context),
             "provider": "local_knowledge_fallback",
-            "fallback_reason": "OpenAI-compatible provider is not fully configured.",
+            "fallback_reason": "LLM provider is not fully configured.",
+            "agent_tools_used": [],
         }
 
     language_names = {
@@ -320,40 +354,82 @@ def generate_assistant_answer(message: str, language: str, context: list[dict], 
                 f"Answer in {language_names.get(language, 'English')}. Use the provided retrieved context "
                 "when relevant, distinguish general information from diagnosis, and never invent a diagnosis, "
                 "pesticide dosage, chemical mixture, or claim that weather is live. For severe crop damage, "
-                "recommend a local agricultural expert. Keep answers understandable and practical.\n\n"
-                f"Retrieved knowledge:\n{context_text}"
+                "recommend a local agricultural expert. Keep answers understandable and practical. "
+                "You may use the available read-only tools when they help answer the user's request. "
+                "Only inspect the user's latest scan when they ask about their own scan or result. "
+                "Never claim to have used a tool unless its result is present."
+                + ("" if tool_executor else f"\n\nRetrieved knowledge:\n{context_text}")
             ),
         },
     ]
     messages.extend(history[-6:])
     messages.append({"role": "user", "content": message})
 
-    # Build the request body. IBM watsonx.ai requires either project_id or space_id.
-    # If AGRIWISE_LLM_PROJECT_ID is set we include it; otherwise we omit it (works for
-    # generic OpenAI-compatible endpoints that don't need it).
-    body: dict = {"model": model, "messages": messages, "temperature": 0.3}
-    if project_id:
-        body["project_id"] = project_id
-
-    request = urllib.request.Request(
-        f"{base_url}/chat/completions",
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        method="POST",
-    )
+    used_tools: list[str] = []
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        answer = payload["choices"][0]["message"]["content"]
-        if not isinstance(answer, str) or not answer.strip():
-            raise ValueError("The configured provider returned an empty answer")
-        return {"answer": answer.strip(), "provider": "openai_compatible"}
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, IndexError, json.JSONDecodeError):
+        for iteration in range(4):
+            tools_enabled = tool_executor is not None and iteration < 3
+            completion = chat_completion(
+                messages,
+                temperature=0.3,
+                tools=AGRIWISE_AGENT_TOOLS if tools_enabled else None,
+                tool_choice="auto" if tools_enabled else None,
+                config=cfg,
+            )
+            assistant_message = completion["message"]
+            tool_calls = assistant_message.get("tool_calls") or []
+            if not tool_calls:
+                answer = assistant_message.get("content")
+                if not isinstance(answer, str) or not answer.strip():
+                    raise ValueError("The configured provider returned an empty answer")
+                return {
+                    "answer": answer.strip(),
+                    "provider": completion["provider"],
+                    "agent_tools_used": used_tools,
+                }
+            if not tools_enabled:
+                break
+
+            messages.append(assistant_message)
+            for tool_call in tool_calls:
+                function = tool_call["function"]
+                name = function["name"]
+                if name not in tool_executor:
+                    result = {"error": "This tool is not available."}
+                elif len(used_tools) >= 3:
+                    result = {"error": "The agent reached its tool-call limit."}
+                else:
+                    arguments = json.loads(function.get("arguments") or "{}")
+                    if not isinstance(arguments, dict):
+                        raise ValueError("The assistant returned invalid tool arguments")
+                    result = tool_executor[name](arguments)
+                    used_tools.append(name)
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call["id"],
+                    "content": json.dumps(result),
+                })
+    except LLMConfigurationError as exc:
         return {
             "answer": local_assistant_answer(message, language, context),
             "provider": "local_knowledge_fallback",
-            "fallback_reason": "OpenAI-compatible provider is temporarily unavailable or returned an invalid response.",
+            "fallback_reason": str(exc),
+            "agent_tools_used": used_tools,
         }
+    except (LLMClientError, ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+        logger.warning("Assistant LLM fallback triggered: %s", exc)
+        return {
+            "answer": local_assistant_answer(message, language, context),
+            "provider": "local_knowledge_fallback",
+            "fallback_reason": f"{cfg.provider_name} is temporarily unavailable or returned an error.",
+            "agent_tools_used": used_tools,
+        }
+    return {
+        "answer": local_assistant_answer(message, language, context),
+        "provider": "local_knowledge_fallback",
+        "fallback_reason": "The assistant could not complete its bounded tool workflow.",
+        "agent_tools_used": used_tools,
+    }
 
 
 def recommend_crops(features: dict, model_path: Path | None = None) -> dict:
